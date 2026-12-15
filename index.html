@@ -374,13 +374,16 @@ const S=[
 ];
 
 /* ---------------- Zustand ---------------- */
-let state={cur:0,solved:{},form:{}};
+let state={cur:0,solved:{},form:{},wrong:{},start:null};
 try{const s=JSON.parse(store.get(KEY)||"null"); if(s&&typeof s==="object") state=Object.assign(state,s)}catch(e){}
 const save=()=>store.set(KEY,JSON.stringify(state));
 const tid=(si,ti)=>S[si].id+"-"+ti;
 const stationDone=si=>S[si].final?false:S[si].tasks.every((t,ti)=>state.solved[tid(si,ti)]);
 const unlocked=si=>si===0||S.slice(0,si).every((s,i)=>stationDone(i));
 if(!unlocked(state.cur)) state.cur=0;
+if(!state.wrong) state.wrong={};
+if(!state.start){state.start=Date.now();save();}
+function miss(si,ti){const k=tid(si,ti);state.wrong[k]=(state.wrong[k]||0)+1;save();}
 
 /* ---------------- Navigation ---------------- */
 function renderNav(){
@@ -453,7 +456,7 @@ function renderTask(si,ti,t){
         if(oi===t.a){
           b.classList.add("right"); wrap.querySelectorAll("button").forEach(x=>x.disabled=true);
           say("ok","<b>Richtig!</b> "+esc(t.ex)); solve(si,ti,el);
-        }else{ b.classList.add("wrong"); b.disabled=true; say("no","<b>Nicht ganz.</b> Lies noch einmal oben nach und versuch es erneut."); }
+        }else{ b.classList.add("wrong"); b.disabled=true; miss(si,ti); say("no","<b>Nicht ganz.</b> Lies noch einmal oben nach und versuch es erneut."); }
       };
       wrap.appendChild(b);
     });
@@ -482,7 +485,7 @@ function renderTask(si,ti,t){
       if(sel.some(v=>v<0)){say("info","Ordne zuerst alle Zeilen zu.");return}
       let wrong=0;
       t.items.forEach((it,ii)=>{ if(sel[ii]===it[1]) rows[ii].classList.add("right"); else {rows[ii].classList.add("wrong"); wrong++;} });
-      if(wrong){say("no",`<b>${wrong} ${wrong===1?"Zuordnung ist":"Zuordnungen sind"} noch falsch</b> (rot markiert). Ändere sie und prüfe erneut.`)}
+      if(wrong){miss(si,ti);say("no",`<b>${wrong} ${wrong===1?"Zuordnung ist":"Zuordnungen sind"} noch falsch</b> (rot markiert). Ändere sie und prüfe erneut.`)}
       else{say("ok","<b>Alles richtig zugeordnet!</b>"); cb.disabled=true; solve(si,ti,el)}
     };
     act.appendChild(cb); el.appendChild(act);
@@ -502,7 +505,7 @@ function renderTask(si,ti,t){
         inp.value=fmt(t.a); inp.disabled=true; cb.disabled=true;
         say("ok","<b>Richtig!</b> "+esc(t.sol)); solve(si,ti,el);
       }else{
-        tries++;
+        tries++; miss(si,ti);
         let m="<b>Leider falsch.</b> Tipp: "+esc(t.hint);
         if(tries>=3) m+=`<br><b>Lösungsweg:</b> ${esc(t.sol)} – gib das Ergebnis ein, um weiterzukommen.`;
         say("no",m);
@@ -547,6 +550,17 @@ const F=[
  ]}
 ];
 
+function stats(){
+  const rows=[]; let tot=0,first=0,miss=0;
+  S.forEach((s,si)=>{ if(s.final) return;
+    let f=0,m=0,worst=null,wm=0;
+    s.tasks.forEach((t,ti)=>{const w=state.wrong[tid(si,ti)]||0; m+=w; if(w===0) f++; if(w>wm){wm=w;worst=t.q}});
+    rows.push({name:`${s.nav} · ${s.title}`,n:s.tasks.length,first:f,miss:m,worst,wm});
+    tot+=s.tasks.length; first+=f; miss+=m;
+  });
+  const hard=rows.filter(r=>r.wm>0).sort((a,b)=>b.wm-a.wm).slice(0,3);
+  return {rows,tot,first,miss,hard};
+}
 function renderFinal(sec){
   const f=state.form;
   const intro=document.createElement("div");
@@ -634,12 +648,20 @@ function renderFinal(sec){
       <table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${esc(r[1])}</td></tr>`).join("")}</table>
       <h3>Chart</h3><p>${esc(f.chart).replace(/\n/g,"<br>")}</p>
       <h3>Fazit: <span class="verdict">${esc(f.fazit)}</span></h3><p>${esc(f.grund).replace(/\n/g,"<br>")}</p>
+      ${(()=>{const st=stats();const pctv=Math.round(st.first/st.tot*100);
+        const mins=state.start?Math.max(1,Math.round((Date.now()-state.start)/60000)):null;
+        return `<h3>Lernstand aus den Stationen</h3>
+        <p><b>${st.first} von ${st.tot}</b> Aufgaben beim ersten Versuch richtig (${pctv} %) · <b>${st.miss}</b> Fehlversuche insgesamt${mins?` · Bearbeitungszeit seit Start: ca. ${mins<120?mins+" Min.":fmt(mins/60,1)+" Std."}`:""}</p>
+        <table><tr><td><b>Station</b></td><td><b>beim 1. Versuch richtig · Fehlversuche</b></td></tr>
+        ${st.rows.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.first} von ${r.n} · ${r.miss}</td></tr>`).join("")}</table>
+        ${st.hard.length?`<p><b>Am schwierigsten:</b></p><ul>${st.hard.map(r=>`<li>${esc(r.worst.length>110?r.worst.slice(0,107)+"…":r.worst)} (${r.wm} ${r.wm===1?"Fehlversuch":"Fehlversuche"})</li>`).join("")}</ul>`:"<p>Keine einzige Aufgabe falsch beantwortet. 🎉</p>"}`})()}
       <p class="disclaimer">Schulübung im Fach GWB – keine Anlageempfehlung. Datenquelle: finanzen.at, Stand ${esc(date)}.</p>
     </div>
     <div class="next noprint"><button class="ghost" id="pr">Drucken / als PDF speichern</button><button class="ghost" id="cp">Als Text kopieren</button><span class="left" id="cpm" aria-live="polite"></span></div>`;
     sw.querySelector("#pr").onclick=()=>window.print();
     sw.querySelector("#cp").onclick=()=>{
-      const txt=`AKTIEN-STECKBRIEF: ${f.name}${f.wo?" ("+f.wo+")":""}\n${date}${f.autor?" · "+f.autor:""}\n\n`+rows.map(r=>`${r[0]}: ${r[1]}`).join("\n")+`\n\nChart: ${f.chart}\n\nFazit: ${f.fazit}\n${f.grund}`;
+      const txt=`AKTIEN-STECKBRIEF: ${f.name}${f.wo?" ("+f.wo+")":""}\n${date}${f.autor?" · "+f.autor:""}\n\n`+rows.map(r=>`${r[0]}: ${r[1]}`).join("\n")+`\n\nChart: ${f.chart}\n\nFazit: ${f.fazit}\n${f.grund}`
+        +(()=>{const st=stats();return `\n\nLERNSTAND: ${st.first} von ${st.tot} Aufgaben beim ersten Versuch richtig, ${st.miss} Fehlversuche\n`+st.rows.map(r=>`${r.name}: ${r.first}/${r.n} beim 1. Versuch, ${r.miss} Fehlversuche`).join("\n")})();
       const ok=()=>sw.querySelector("#cpm").textContent="Kopiert ✓";
       if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok,()=>fallback(txt,ok)); else fallback(txt,ok);
     };
@@ -649,7 +671,7 @@ function fallback(txt,ok){const ta=document.createElement("textarea");ta.value=t
 
 document.getElementById("reset").onclick=()=>{
   const b=document.getElementById("reset");
-  if(b.dataset.armed){store.del(KEY);state={cur:0,solved:{},form:{}};delete b.dataset.armed;b.textContent="Fortschritt zurücksetzen";render();}
+  if(b.dataset.armed){store.del(KEY);state={cur:0,solved:{},form:{},wrong:{},start:Date.now()};save();delete b.dataset.armed;b.textContent="Fortschritt zurücksetzen";render();}
   else{b.dataset.armed="1";b.textContent="Wirklich alles löschen? Nochmal klicken";setTimeout(()=>{delete b.dataset.armed;b.textContent="Fortschritt zurücksetzen"},4000)}
 };
 render();
